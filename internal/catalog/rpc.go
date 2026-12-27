@@ -112,7 +112,7 @@ func (h *Handler) BatchGetSkus(ctx context.Context, req *connect.Request[catalog
 	for _, r := range rows {
 		res.Offers = append(res.Offers, &catalogv1.SkuOffer{
 			SkuId: r.SkuID, ProductId: r.ProductID, ShopId: r.ShopID, ProductName: r.ProductName, SkuName: r.SkuName,
-			PriceYen: r.PriceYen, TaxCategory: keyOf(taxNames, r.TaxCategory), Purchasable: r.Purchasable,
+			PriceYen: r.PriceYen, TaxCategory: keyOf(taxNames, r.TaxCategory), Purchasable: r.Purchasable, ImageUrl: r.ImageUrl,
 		})
 	}
 	return connect.NewResponse(res), nil

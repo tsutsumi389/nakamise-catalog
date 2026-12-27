@@ -71,6 +71,7 @@ SELECT * FROM skus WHERE product_id = ANY(sqlc.arg(product_ids)::uuid[]) ORDER B
 
 -- name: ListOffers :many
 SELECT k.id AS sku_id, k.product_id, k.shop_id, p.name AS product_name, k.name AS sku_name, k.price_yen, p.tax_category,
+       coalesce(p.image_urls[1], '')::text AS image_url,
        (k.active AND p.status = 'published' AND coalesce(s.status, '') = 'active')::boolean AS purchasable
 FROM skus k JOIN products p ON p.id = k.product_id LEFT JOIN shops s ON s.shop_id = k.shop_id
 WHERE k.id = ANY(sqlc.arg(sku_ids)::uuid[]);

@@ -229,6 +229,7 @@ func (q *Queries) ListCategories(ctx context.Context) ([]ListCategoriesRow, erro
 
 const listOffers = `-- name: ListOffers :many
 SELECT k.id AS sku_id, k.product_id, k.shop_id, p.name AS product_name, k.name AS sku_name, k.price_yen, p.tax_category,
+       coalesce(p.image_urls[1], '')::text AS image_url,
        (k.active AND p.status = 'published' AND coalesce(s.status, '') = 'active')::boolean AS purchasable
 FROM skus k JOIN products p ON p.id = k.product_id LEFT JOIN shops s ON s.shop_id = k.shop_id
 WHERE k.id = ANY($1::uuid[])
@@ -242,6 +243,7 @@ type ListOffersRow struct {
 	SkuName     string
 	PriceYen    int64
 	TaxCategory string
+	ImageUrl    string
 	Purchasable bool
 }
 
@@ -262,6 +264,7 @@ func (q *Queries) ListOffers(ctx context.Context, skuIds []string) ([]ListOffers
 			&i.SkuName,
 			&i.PriceYen,
 			&i.TaxCategory,
+			&i.ImageUrl,
 			&i.Purchasable,
 		); err != nil {
 			return nil, err

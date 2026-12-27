@@ -112,6 +112,9 @@ func (e *env) purchasable(sku string) bool {
 	if err != nil || len(res.Msg.GetOffers()) != 1 {
 		e.t.Fatalf("got %v %v", res, err)
 	}
+	if o := res.Msg.GetOffers()[0]; o.GetImageUrl() != "https://img.example.com/1.jpg" {
+		e.t.Fatalf("画像が違います: %v", o)
+	}
 	return res.Msg.GetOffers()[0].GetPurchasable()
 }
 
