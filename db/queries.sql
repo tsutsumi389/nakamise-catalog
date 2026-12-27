@@ -1,0 +1,76 @@
+-- 店舗が使う問い合わせは、必ず shop_id で絞る。
+
+-- name: UpsertShop :exec
+INSERT INTO shops (shop_id, status, revision) VALUES ($1, $2, $3)
+ON CONFLICT (shop_id) DO UPDATE SET status = EXCLUDED.status, revision = EXCLUDED.revision
+WHERE shops.revision < EXCLUDED.revision;
+
+-- name: GetShopStatus :one
+SELECT status FROM shops WHERE shop_id = $1;
+
+-- name: InsertCategory :exec
+INSERT INTO categories (id, name, parent_id)
+VALUES (sqlc.arg(id), sqlc.arg(name), nullif(sqlc.arg(parent_id)::text, '')::uuid);
+
+-- name: ListCategories :many
+SELECT id, name, coalesce(parent_id::text, '')::text AS parent_id FROM categories ORDER BY parent_id NULLS FIRST, name;
+
+-- name: InsertProduct :execrows
+INSERT INTO products (id, shop_id, idempotency_key, status, name, description, category_id, image_urls, tax_category)
+VALUES ($1, $2, $3, 'draft', $4, $5, $6, $7, $8)
+ON CONFLICT (shop_id, idempotency_key) DO NOTHING;
+
+-- name: GetProductByKey :one
+SELECT * FROM products WHERE shop_id = $1 AND idempotency_key = $2;
+
+-- name: GetProduct :one
+SELECT * FROM products WHERE shop_id = $1 AND id = $2;
+
+-- name: LockProduct :one
+SELECT * FROM products WHERE shop_id = $1 AND id = $2 FOR UPDATE;
+
+-- name: UpdateProduct :one
+UPDATE products SET
+    status = $3, status_reason = $4, name = $5, description = $6, category_id = $7, image_urls = $8, tax_category = $9,
+    revision = revision + 1, updated_at = now()
+WHERE shop_id = $1 AND id = $2
+RETURNING *;
+
+-- name: ListProducts :many
+SELECT * FROM products
+WHERE shop_id = sqlc.arg(shop_id) AND (sqlc.arg(status)::text = '' OR status = sqlc.arg(status)) AND id < sqlc.arg(before)
+ORDER BY id DESC LIMIT sqlc.arg(max_rows);
+
+-- name: ListProductsForReview :many
+SELECT * FROM products WHERE status = 'in_review' AND id > sqlc.arg(after) ORDER BY id LIMIT sqlc.arg(max_rows);
+
+-- name: SearchProducts :many
+SELECT p.* FROM products p JOIN shops s ON s.shop_id = p.shop_id AND s.status = 'active'
+WHERE p.status = 'published' AND p.id < sqlc.arg(before)
+  AND (sqlc.arg(query)::text = '' OR strpos(lower(p.name), lower(sqlc.arg(query))) > 0)
+  AND (sqlc.arg(category_id)::text = '' OR p.category_id::text = sqlc.arg(category_id))
+  AND (sqlc.arg(shop_id)::text = '' OR p.shop_id = sqlc.arg(shop_id))
+ORDER BY p.id DESC LIMIT sqlc.arg(max_rows);
+
+-- name: GetPublicProduct :one
+SELECT p.* FROM products p JOIN shops s ON s.shop_id = p.shop_id AND s.status = 'active'
+WHERE p.status = 'published' AND p.id = $1;
+
+-- name: InsertSku :exec
+INSERT INTO skus (id, product_id, shop_id, code, name, price_yen, active, position) VALUES ($1, $2, $3, $4, $5, $6, true, $7);
+
+-- name: DeactivateSkus :exec
+UPDATE skus SET active = false WHERE shop_id = $1 AND product_id = $2;
+
+-- name: UpdateSku :execrows
+UPDATE skus SET code = $4, name = $5, price_yen = $6, active = true, position = $7
+WHERE shop_id = $1 AND product_id = $2 AND id = $3;
+
+-- name: ListSkus :many
+SELECT * FROM skus WHERE product_id = ANY(sqlc.arg(product_ids)::uuid[]) ORDER BY active DESC, position, id;
+
+-- name: ListOffers :many
+SELECT k.id AS sku_id, k.product_id, k.shop_id, p.name AS product_name, k.name AS sku_name, k.price_yen, p.tax_category,
+       (k.active AND p.status = 'published' AND coalesce(s.status, '') = 'active')::boolean AS purchasable
+FROM skus k JOIN products p ON p.id = k.product_id LEFT JOIN shops s ON s.shop_id = k.shop_id
+WHERE k.id = ANY(sqlc.arg(sku_ids)::uuid[]);
