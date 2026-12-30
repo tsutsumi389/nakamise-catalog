@@ -17,7 +17,7 @@ go test -race -run TestPublishFlow ./cmd/server  # 1つだけ試す
 
 ## コードの場所
 
-- `internal/catalog`: APIの受付（`rpc.go`、`products.go`）、業務の決まり（`rules.go`）、イベントの受信（`events.go`）。
+- `internal/catalog`: APIの受付（`rpc.go`、`products.go`）、業務の決まり（`rules.go`、選択肢は `options.go`）、イベントの受信（`events.go`）。
 - `internal/store`: sqlc が作るDBの読み書き。
 - `cmd/server/main.go`: 組み立て。
 

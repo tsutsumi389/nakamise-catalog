@@ -16,8 +16,8 @@ VALUES (sqlc.arg(id), sqlc.arg(name), nullif(sqlc.arg(parent_id)::text, '')::uui
 SELECT id, name, coalesce(parent_id::text, '')::text AS parent_id FROM categories ORDER BY parent_id NULLS FIRST, name;
 
 -- name: InsertProduct :execrows
-INSERT INTO products (id, shop_id, idempotency_key, status, name, description, category_id, image_urls, tax_category)
-VALUES ($1, $2, $3, 'draft', $4, $5, $6, $7, $8)
+INSERT INTO products (id, shop_id, idempotency_key, status, name, description, category_id, image_urls, tax_category, options)
+VALUES ($1, $2, $3, 'draft', $4, $5, $6, $7, $8, $9)
 ON CONFLICT (shop_id, idempotency_key) DO NOTHING;
 
 -- name: GetProductByKey :one
@@ -31,7 +31,7 @@ SELECT * FROM products WHERE shop_id = $1 AND id = $2 FOR UPDATE;
 
 -- name: UpdateProduct :one
 UPDATE products SET
-    status = $3, status_reason = $4, name = $5, description = $6, category_id = $7, image_urls = $8, tax_category = $9,
+    status = $3, status_reason = $4, name = $5, description = $6, category_id = $7, image_urls = $8, tax_category = $9, options = $10,
     revision = revision + 1, updated_at = now()
 WHERE shop_id = $1 AND id = $2
 RETURNING *;
@@ -70,7 +70,7 @@ WHERE shop_id = $1 AND product_id = $2 AND id = $3;
 SELECT * FROM skus WHERE product_id = ANY(sqlc.arg(product_ids)::uuid[]) ORDER BY active DESC, position, id;
 
 -- name: ListOffers :many
-SELECT k.id AS sku_id, k.product_id, k.shop_id, p.name AS product_name, k.name AS sku_name, k.price_yen, p.tax_category,
+SELECT k.id AS sku_id, k.product_id, k.shop_id, p.name AS product_name, k.name AS sku_name, k.price_yen, p.tax_category, p.options,
        coalesce(p.image_urls[1], '')::text AS image_url,
        (k.active AND p.status = 'published' AND coalesce(s.status, '') = 'active')::boolean AS purchasable
 FROM skus k JOIN products p ON p.id = k.product_id LEFT JOIN shops s ON s.shop_id = k.shop_id

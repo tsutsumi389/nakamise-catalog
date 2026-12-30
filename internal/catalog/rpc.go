@@ -113,6 +113,7 @@ func (h *Handler) BatchGetSkus(ctx context.Context, req *connect.Request[catalog
 		res.Offers = append(res.Offers, &catalogv1.SkuOffer{
 			SkuId: r.SkuID, ProductId: r.ProductID, ShopId: r.ShopID, ProductName: r.ProductName, SkuName: r.SkuName,
 			PriceYen: r.PriceYen, TaxCategory: keyOf(taxNames, r.TaxCategory), Purchasable: r.Purchasable, ImageUrl: r.ImageUrl,
+			Options: toOptions(r.Options),
 		})
 	}
 	return connect.NewResponse(res), nil
@@ -156,12 +157,16 @@ func (h *Handler) UpdateProduct(ctx context.Context, req *connect.Request[catalo
 	if err := validateSkus(m.GetSkus()); err != nil {
 		return nil, err
 	}
+	options, err := readOptions(c.GetOptions())
+	if err != nil {
+		return nil, err
+	}
 	p, err := h.update(ctx, m.GetShopId(), m.GetProductId(), "product.update", m.GetSkus(), func(_ context.Context, _ *store.Queries, p *store.Product) error {
 		if p.Status == statusArchived || p.Status == statusStopped {
 			return refused("販売終了か販売停止の商品は変更できません")
 		}
 		p.Name, p.Description, p.CategoryID = strings.TrimSpace(c.GetName()), c.GetDescription(), c.GetCategoryId()
-		p.ImageUrls, p.TaxCategory = images(c), taxNames[c.GetTaxCategory()]
+		p.ImageUrls, p.TaxCategory, p.Options = images(c), taxNames[c.GetTaxCategory()], options
 		return nil
 	})
 	if err != nil {

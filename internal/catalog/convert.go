@@ -33,7 +33,7 @@ func keyOf[K comparable](m map[K]string, v string) (key K) {
 func toContent(p store.Product) *catalogv1.ProductContent {
 	return &catalogv1.ProductContent{
 		Name: p.Name, Description: p.Description, CategoryId: p.CategoryID, ImageUrls: p.ImageUrls,
-		TaxCategory: keyOf(taxNames, p.TaxCategory),
+		TaxCategory: keyOf(taxNames, p.TaxCategory), Options: toOptions(p.Options),
 	}
 }
 
