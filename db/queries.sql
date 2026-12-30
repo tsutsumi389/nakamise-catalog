@@ -75,3 +75,48 @@ SELECT k.id AS sku_id, k.product_id, k.shop_id, p.name AS product_name, k.name A
        (k.active AND p.status = 'published' AND coalesce(s.status, '') = 'active')::boolean AS purchasable
 FROM skus k JOIN products p ON p.id = k.product_id LEFT JOIN shops s ON s.shop_id = k.shop_id
 WHERE k.id = ANY(sqlc.arg(sku_ids)::uuid[]);
+
+-- name: InsertFeature :execrows
+INSERT INTO features (id, idempotency_key, title, lead, image_url, sections, starts_at, ends_at, priority)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (idempotency_key) DO NOTHING;
+
+-- name: GetFeatureByKey :one
+SELECT * FROM features WHERE idempotency_key = $1;
+
+-- name: GetFeature :one
+SELECT * FROM features WHERE id = $1;
+
+-- name: LockFeature :one
+SELECT * FROM features WHERE id = $1 FOR UPDATE;
+
+-- name: UpdateFeature :one
+UPDATE features SET
+    title = $2, lead = $3, image_url = $4, sections = $5, starts_at = $6, ends_at = $7, priority = $8, published_at = $9,
+    revision = revision + 1, updated_at = now()
+WHERE id = $1
+RETURNING *;
+
+-- name: DeleteFeature :exec
+DELETE FROM features WHERE id = $1;
+
+-- 状態の決め方は、features.go の stateOf と揃える。
+-- name: ListFeatures :many
+SELECT * FROM features
+WHERE id < sqlc.arg(before) AND (sqlc.arg(state)::text = '' OR sqlc.arg(state) = CASE
+    WHEN published_at IS NULL THEN 'draft'
+    WHEN ends_at <= now() THEN 'ended'
+    WHEN starts_at > now() THEN 'scheduled'
+    ELSE 'running' END)
+ORDER BY id DESC LIMIT sqlc.arg(max_rows);
+
+-- name: ListRunningFeatures :many
+SELECT * FROM features
+WHERE published_at IS NOT NULL AND (starts_at IS NULL OR starts_at <= now()) AND (ends_at IS NULL OR ends_at > now())
+ORDER BY priority DESC, coalesce(starts_at, published_at) DESC, id DESC LIMIT sqlc.arg(max_rows);
+
+-- name: ListFeatureProducts :many
+SELECT p.id, p.shop_id, p.name, coalesce(p.image_urls[1], '')::text AS image_url,
+       (p.status = 'published' AND coalesce(s.status, '') = 'active')::boolean AS visible
+FROM products p LEFT JOIN shops s ON s.shop_id = p.shop_id
+WHERE p.id = ANY(sqlc.arg(product_ids)::uuid[]);

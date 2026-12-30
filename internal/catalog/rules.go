@@ -44,6 +44,11 @@ func isUUID(s string) bool {
 	return err == nil && len(s) == 36
 }
 
+func isImageURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && u.Host != "" && len(s) <= 2000
+}
+
 func validateContent(c *catalogv1.ProductContent) error {
 	switch {
 	case !lengthBetween(strings.TrimSpace(c.GetName()), 1, 200):
@@ -58,7 +63,7 @@ func validateContent(c *catalogv1.ProductContent) error {
 		return invalid("消費税の区分が必要です")
 	}
 	for _, s := range c.GetImageUrls() {
-		if u, err := url.Parse(s); err != nil || u.Scheme != "https" || u.Host == "" || len(s) > 2000 {
+		if !isImageURL(s) {
 			return invalid("画像は https のURLで指定してください")
 		}
 	}

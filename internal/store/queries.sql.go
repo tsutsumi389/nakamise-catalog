@@ -7,6 +7,8 @@ package store
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const deactivateSkus = `-- name: DeactivateSkus :exec
@@ -21,6 +23,65 @@ type DeactivateSkusParams struct {
 func (q *Queries) DeactivateSkus(ctx context.Context, arg DeactivateSkusParams) error {
 	_, err := q.db.Exec(ctx, deactivateSkus, arg.ShopID, arg.ProductID)
 	return err
+}
+
+const deleteFeature = `-- name: DeleteFeature :exec
+DELETE FROM features WHERE id = $1
+`
+
+func (q *Queries) DeleteFeature(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, deleteFeature, id)
+	return err
+}
+
+const getFeature = `-- name: GetFeature :one
+SELECT id, idempotency_key, title, lead, image_url, sections, starts_at, ends_at, priority, published_at, revision, created_at, updated_at FROM features WHERE id = $1
+`
+
+func (q *Queries) GetFeature(ctx context.Context, id string) (Feature, error) {
+	row := q.db.QueryRow(ctx, getFeature, id)
+	var i Feature
+	err := row.Scan(
+		&i.ID,
+		&i.IdempotencyKey,
+		&i.Title,
+		&i.Lead,
+		&i.ImageUrl,
+		&i.Sections,
+		&i.StartsAt,
+		&i.EndsAt,
+		&i.Priority,
+		&i.PublishedAt,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getFeatureByKey = `-- name: GetFeatureByKey :one
+SELECT id, idempotency_key, title, lead, image_url, sections, starts_at, ends_at, priority, published_at, revision, created_at, updated_at FROM features WHERE idempotency_key = $1
+`
+
+func (q *Queries) GetFeatureByKey(ctx context.Context, idempotencyKey string) (Feature, error) {
+	row := q.db.QueryRow(ctx, getFeatureByKey, idempotencyKey)
+	var i Feature
+	err := row.Scan(
+		&i.ID,
+		&i.IdempotencyKey,
+		&i.Title,
+		&i.Lead,
+		&i.ImageUrl,
+		&i.Sections,
+		&i.StartsAt,
+		&i.EndsAt,
+		&i.Priority,
+		&i.PublishedAt,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const getProduct = `-- name: GetProduct :one
@@ -139,6 +200,42 @@ func (q *Queries) InsertCategory(ctx context.Context, arg InsertCategoryParams) 
 	return err
 }
 
+const insertFeature = `-- name: InsertFeature :execrows
+INSERT INTO features (id, idempotency_key, title, lead, image_url, sections, starts_at, ends_at, priority)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (idempotency_key) DO NOTHING
+`
+
+type InsertFeatureParams struct {
+	ID             string
+	IdempotencyKey string
+	Title          string
+	Lead           string
+	ImageUrl       string
+	Sections       []byte
+	StartsAt       pgtype.Timestamptz
+	EndsAt         pgtype.Timestamptz
+	Priority       int32
+}
+
+func (q *Queries) InsertFeature(ctx context.Context, arg InsertFeatureParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertFeature,
+		arg.ID,
+		arg.IdempotencyKey,
+		arg.Title,
+		arg.Lead,
+		arg.ImageUrl,
+		arg.Sections,
+		arg.StartsAt,
+		arg.EndsAt,
+		arg.Priority,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertProduct = `-- name: InsertProduct :execrows
 INSERT INTO products (id, shop_id, idempotency_key, status, name, description, category_id, image_urls, tax_category, options)
 VALUES ($1, $2, $3, 'draft', $4, $5, $6, $7, $8, $9)
@@ -222,6 +319,98 @@ func (q *Queries) ListCategories(ctx context.Context) ([]ListCategoriesRow, erro
 	for rows.Next() {
 		var i ListCategoriesRow
 		if err := rows.Scan(&i.ID, &i.Name, &i.ParentID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFeatureProducts = `-- name: ListFeatureProducts :many
+SELECT p.id, p.shop_id, p.name, coalesce(p.image_urls[1], '')::text AS image_url,
+       (p.status = 'published' AND coalesce(s.status, '') = 'active')::boolean AS visible
+FROM products p LEFT JOIN shops s ON s.shop_id = p.shop_id
+WHERE p.id = ANY($1::uuid[])
+`
+
+type ListFeatureProductsRow struct {
+	ID       string
+	ShopID   string
+	Name     string
+	ImageUrl string
+	Visible  bool
+}
+
+func (q *Queries) ListFeatureProducts(ctx context.Context, productIds []string) ([]ListFeatureProductsRow, error) {
+	rows, err := q.db.Query(ctx, listFeatureProducts, productIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFeatureProductsRow
+	for rows.Next() {
+		var i ListFeatureProductsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ShopID,
+			&i.Name,
+			&i.ImageUrl,
+			&i.Visible,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFeatures = `-- name: ListFeatures :many
+SELECT id, idempotency_key, title, lead, image_url, sections, starts_at, ends_at, priority, published_at, revision, created_at, updated_at FROM features
+WHERE id < $1 AND ($2::text = '' OR $2 = CASE
+    WHEN published_at IS NULL THEN 'draft'
+    WHEN ends_at <= now() THEN 'ended'
+    WHEN starts_at > now() THEN 'scheduled'
+    ELSE 'running' END)
+ORDER BY id DESC LIMIT $3
+`
+
+type ListFeaturesParams struct {
+	Before  string
+	State   string
+	MaxRows int32
+}
+
+// 状態の決め方は、features.go の stateOf と揃える。
+func (q *Queries) ListFeatures(ctx context.Context, arg ListFeaturesParams) ([]Feature, error) {
+	rows, err := q.db.Query(ctx, listFeatures, arg.Before, arg.State, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Feature
+	for rows.Next() {
+		var i Feature
+		if err := rows.Scan(
+			&i.ID,
+			&i.IdempotencyKey,
+			&i.Title,
+			&i.Lead,
+			&i.ImageUrl,
+			&i.Sections,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.Priority,
+			&i.PublishedAt,
+			&i.Revision,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -381,6 +570,46 @@ func (q *Queries) ListProductsForReview(ctx context.Context, arg ListProductsFor
 	return items, nil
 }
 
+const listRunningFeatures = `-- name: ListRunningFeatures :many
+SELECT id, idempotency_key, title, lead, image_url, sections, starts_at, ends_at, priority, published_at, revision, created_at, updated_at FROM features
+WHERE published_at IS NOT NULL AND (starts_at IS NULL OR starts_at <= now()) AND (ends_at IS NULL OR ends_at > now())
+ORDER BY priority DESC, coalesce(starts_at, published_at) DESC, id DESC LIMIT $1
+`
+
+func (q *Queries) ListRunningFeatures(ctx context.Context, maxRows int32) ([]Feature, error) {
+	rows, err := q.db.Query(ctx, listRunningFeatures, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Feature
+	for rows.Next() {
+		var i Feature
+		if err := rows.Scan(
+			&i.ID,
+			&i.IdempotencyKey,
+			&i.Title,
+			&i.Lead,
+			&i.ImageUrl,
+			&i.Sections,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.Priority,
+			&i.PublishedAt,
+			&i.Revision,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSkus = `-- name: ListSkus :many
 SELECT id, product_id, shop_id, code, name, price_yen, active, position FROM skus WHERE product_id = ANY($1::uuid[]) ORDER BY active DESC, position, id
 `
@@ -412,6 +641,31 @@ func (q *Queries) ListSkus(ctx context.Context, productIds []string) ([]Sku, err
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockFeature = `-- name: LockFeature :one
+SELECT id, idempotency_key, title, lead, image_url, sections, starts_at, ends_at, priority, published_at, revision, created_at, updated_at FROM features WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockFeature(ctx context.Context, id string) (Feature, error) {
+	row := q.db.QueryRow(ctx, lockFeature, id)
+	var i Feature
+	err := row.Scan(
+		&i.ID,
+		&i.IdempotencyKey,
+		&i.Title,
+		&i.Lead,
+		&i.ImageUrl,
+		&i.Sections,
+		&i.StartsAt,
+		&i.EndsAt,
+		&i.Priority,
+		&i.PublishedAt,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const lockProduct = `-- name: LockProduct :one
@@ -501,6 +755,57 @@ func (q *Queries) SearchProducts(ctx context.Context, arg SearchProductsParams) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateFeature = `-- name: UpdateFeature :one
+UPDATE features SET
+    title = $2, lead = $3, image_url = $4, sections = $5, starts_at = $6, ends_at = $7, priority = $8, published_at = $9,
+    revision = revision + 1, updated_at = now()
+WHERE id = $1
+RETURNING id, idempotency_key, title, lead, image_url, sections, starts_at, ends_at, priority, published_at, revision, created_at, updated_at
+`
+
+type UpdateFeatureParams struct {
+	ID          string
+	Title       string
+	Lead        string
+	ImageUrl    string
+	Sections    []byte
+	StartsAt    pgtype.Timestamptz
+	EndsAt      pgtype.Timestamptz
+	Priority    int32
+	PublishedAt pgtype.Timestamptz
+}
+
+func (q *Queries) UpdateFeature(ctx context.Context, arg UpdateFeatureParams) (Feature, error) {
+	row := q.db.QueryRow(ctx, updateFeature,
+		arg.ID,
+		arg.Title,
+		arg.Lead,
+		arg.ImageUrl,
+		arg.Sections,
+		arg.StartsAt,
+		arg.EndsAt,
+		arg.Priority,
+		arg.PublishedAt,
+	)
+	var i Feature
+	err := row.Scan(
+		&i.ID,
+		&i.IdempotencyKey,
+		&i.Title,
+		&i.Lead,
+		&i.ImageUrl,
+		&i.Sections,
+		&i.StartsAt,
+		&i.EndsAt,
+		&i.Priority,
+		&i.PublishedAt,
+		&i.Revision,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const updateProduct = `-- name: UpdateProduct :one
