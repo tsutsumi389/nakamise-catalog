@@ -27,8 +27,12 @@ type Handler struct {
 
 func (h *Handler) create(ctx context.Context, m *catalogv1.CreateProductRequest) (*catalogv1.Product, error) {
 	c := m.GetContent()
+	options, err := readOptions(c.GetOptions())
+	if err != nil {
+		return nil, err
+	}
 	var res *catalogv1.Product
-	err := postgres.InTx(ctx, h.DB, func(tx pgx.Tx) error {
+	err = postgres.InTx(ctx, h.DB, func(tx pgx.Tx) error {
 		q := store.New(tx)
 		status, err := q.GetShopStatus(ctx, m.GetShopId())
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -40,7 +44,7 @@ func (h *Handler) create(ctx context.Context, m *catalogv1.CreateProductRequest)
 		n, err := q.InsertProduct(ctx, store.InsertProductParams{
 			ID: uuid.NewV7().String(), ShopID: m.GetShopId(), IdempotencyKey: m.GetIdempotencyKey(),
 			Name: strings.TrimSpace(c.GetName()), Description: c.GetDescription(), CategoryID: c.GetCategoryId(),
-			ImageUrls: images(c), TaxCategory: taxNames[c.GetTaxCategory()],
+			ImageUrls: images(c), TaxCategory: taxNames[c.GetTaxCategory()], Options: options,
 		})
 		if err != nil {
 			return err
@@ -90,7 +94,7 @@ func (h *Handler) update(ctx context.Context, shopID, productID, action string, 
 		}
 		p, err = q.UpdateProduct(ctx, store.UpdateProductParams{
 			ShopID: shopID, ID: productID, Status: p.Status, StatusReason: p.StatusReason, Name: p.Name, Description: p.Description,
-			CategoryID: p.CategoryID, ImageUrls: p.ImageUrls, TaxCategory: p.TaxCategory,
+			CategoryID: p.CategoryID, ImageUrls: p.ImageUrls, TaxCategory: p.TaxCategory, Options: p.Options,
 		})
 		if err != nil {
 			return err

@@ -24,7 +24,7 @@ func (q *Queries) DeactivateSkus(ctx context.Context, arg DeactivateSkusParams) 
 }
 
 const getProduct = `-- name: GetProduct :one
-SELECT id, shop_id, idempotency_key, status, status_reason, name, description, category_id, image_urls, tax_category, revision, created_at, updated_at FROM products WHERE shop_id = $1 AND id = $2
+SELECT id, shop_id, idempotency_key, status, status_reason, name, description, category_id, image_urls, tax_category, revision, created_at, updated_at, options FROM products WHERE shop_id = $1 AND id = $2
 `
 
 type GetProductParams struct {
@@ -49,12 +49,13 @@ func (q *Queries) GetProduct(ctx context.Context, arg GetProductParams) (Product
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Options,
 	)
 	return i, err
 }
 
 const getProductByKey = `-- name: GetProductByKey :one
-SELECT id, shop_id, idempotency_key, status, status_reason, name, description, category_id, image_urls, tax_category, revision, created_at, updated_at FROM products WHERE shop_id = $1 AND idempotency_key = $2
+SELECT id, shop_id, idempotency_key, status, status_reason, name, description, category_id, image_urls, tax_category, revision, created_at, updated_at, options FROM products WHERE shop_id = $1 AND idempotency_key = $2
 `
 
 type GetProductByKeyParams struct {
@@ -79,12 +80,13 @@ func (q *Queries) GetProductByKey(ctx context.Context, arg GetProductByKeyParams
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Options,
 	)
 	return i, err
 }
 
 const getPublicProduct = `-- name: GetPublicProduct :one
-SELECT p.id, p.shop_id, p.idempotency_key, p.status, p.status_reason, p.name, p.description, p.category_id, p.image_urls, p.tax_category, p.revision, p.created_at, p.updated_at FROM products p JOIN shops s ON s.shop_id = p.shop_id AND s.status = 'active'
+SELECT p.id, p.shop_id, p.idempotency_key, p.status, p.status_reason, p.name, p.description, p.category_id, p.image_urls, p.tax_category, p.revision, p.created_at, p.updated_at, p.options FROM products p JOIN shops s ON s.shop_id = p.shop_id AND s.status = 'active'
 WHERE p.status = 'published' AND p.id = $1
 `
 
@@ -105,6 +107,7 @@ func (q *Queries) GetPublicProduct(ctx context.Context, id string) (Product, err
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Options,
 	)
 	return i, err
 }
@@ -137,8 +140,8 @@ func (q *Queries) InsertCategory(ctx context.Context, arg InsertCategoryParams) 
 }
 
 const insertProduct = `-- name: InsertProduct :execrows
-INSERT INTO products (id, shop_id, idempotency_key, status, name, description, category_id, image_urls, tax_category)
-VALUES ($1, $2, $3, 'draft', $4, $5, $6, $7, $8)
+INSERT INTO products (id, shop_id, idempotency_key, status, name, description, category_id, image_urls, tax_category, options)
+VALUES ($1, $2, $3, 'draft', $4, $5, $6, $7, $8, $9)
 ON CONFLICT (shop_id, idempotency_key) DO NOTHING
 `
 
@@ -151,6 +154,7 @@ type InsertProductParams struct {
 	CategoryID     string
 	ImageUrls      []string
 	TaxCategory    string
+	Options        []byte
 }
 
 func (q *Queries) InsertProduct(ctx context.Context, arg InsertProductParams) (int64, error) {
@@ -163,6 +167,7 @@ func (q *Queries) InsertProduct(ctx context.Context, arg InsertProductParams) (i
 		arg.CategoryID,
 		arg.ImageUrls,
 		arg.TaxCategory,
+		arg.Options,
 	)
 	if err != nil {
 		return 0, err
@@ -228,7 +233,7 @@ func (q *Queries) ListCategories(ctx context.Context) ([]ListCategoriesRow, erro
 }
 
 const listOffers = `-- name: ListOffers :many
-SELECT k.id AS sku_id, k.product_id, k.shop_id, p.name AS product_name, k.name AS sku_name, k.price_yen, p.tax_category,
+SELECT k.id AS sku_id, k.product_id, k.shop_id, p.name AS product_name, k.name AS sku_name, k.price_yen, p.tax_category, p.options,
        coalesce(p.image_urls[1], '')::text AS image_url,
        (k.active AND p.status = 'published' AND coalesce(s.status, '') = 'active')::boolean AS purchasable
 FROM skus k JOIN products p ON p.id = k.product_id LEFT JOIN shops s ON s.shop_id = k.shop_id
@@ -243,6 +248,7 @@ type ListOffersRow struct {
 	SkuName     string
 	PriceYen    int64
 	TaxCategory string
+	Options     []byte
 	ImageUrl    string
 	Purchasable bool
 }
@@ -264,6 +270,7 @@ func (q *Queries) ListOffers(ctx context.Context, skuIds []string) ([]ListOffers
 			&i.SkuName,
 			&i.PriceYen,
 			&i.TaxCategory,
+			&i.Options,
 			&i.ImageUrl,
 			&i.Purchasable,
 		); err != nil {
@@ -278,7 +285,7 @@ func (q *Queries) ListOffers(ctx context.Context, skuIds []string) ([]ListOffers
 }
 
 const listProducts = `-- name: ListProducts :many
-SELECT id, shop_id, idempotency_key, status, status_reason, name, description, category_id, image_urls, tax_category, revision, created_at, updated_at FROM products
+SELECT id, shop_id, idempotency_key, status, status_reason, name, description, category_id, image_urls, tax_category, revision, created_at, updated_at, options FROM products
 WHERE shop_id = $1 AND ($2::text = '' OR status = $2) AND id < $3
 ORDER BY id DESC LIMIT $4
 `
@@ -318,6 +325,7 @@ func (q *Queries) ListProducts(ctx context.Context, arg ListProductsParams) ([]P
 			&i.Revision,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Options,
 		); err != nil {
 			return nil, err
 		}
@@ -330,7 +338,7 @@ func (q *Queries) ListProducts(ctx context.Context, arg ListProductsParams) ([]P
 }
 
 const listProductsForReview = `-- name: ListProductsForReview :many
-SELECT id, shop_id, idempotency_key, status, status_reason, name, description, category_id, image_urls, tax_category, revision, created_at, updated_at FROM products WHERE status = 'in_review' AND id > $1 ORDER BY id LIMIT $2
+SELECT id, shop_id, idempotency_key, status, status_reason, name, description, category_id, image_urls, tax_category, revision, created_at, updated_at, options FROM products WHERE status = 'in_review' AND id > $1 ORDER BY id LIMIT $2
 `
 
 type ListProductsForReviewParams struct {
@@ -361,6 +369,7 @@ func (q *Queries) ListProductsForReview(ctx context.Context, arg ListProductsFor
 			&i.Revision,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Options,
 		); err != nil {
 			return nil, err
 		}
@@ -406,7 +415,7 @@ func (q *Queries) ListSkus(ctx context.Context, productIds []string) ([]Sku, err
 }
 
 const lockProduct = `-- name: LockProduct :one
-SELECT id, shop_id, idempotency_key, status, status_reason, name, description, category_id, image_urls, tax_category, revision, created_at, updated_at FROM products WHERE shop_id = $1 AND id = $2 FOR UPDATE
+SELECT id, shop_id, idempotency_key, status, status_reason, name, description, category_id, image_urls, tax_category, revision, created_at, updated_at, options FROM products WHERE shop_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockProductParams struct {
@@ -431,12 +440,13 @@ func (q *Queries) LockProduct(ctx context.Context, arg LockProductParams) (Produ
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Options,
 	)
 	return i, err
 }
 
 const searchProducts = `-- name: SearchProducts :many
-SELECT p.id, p.shop_id, p.idempotency_key, p.status, p.status_reason, p.name, p.description, p.category_id, p.image_urls, p.tax_category, p.revision, p.created_at, p.updated_at FROM products p JOIN shops s ON s.shop_id = p.shop_id AND s.status = 'active'
+SELECT p.id, p.shop_id, p.idempotency_key, p.status, p.status_reason, p.name, p.description, p.category_id, p.image_urls, p.tax_category, p.revision, p.created_at, p.updated_at, p.options FROM products p JOIN shops s ON s.shop_id = p.shop_id AND s.status = 'active'
 WHERE p.status = 'published' AND p.id < $1
   AND ($2::text = '' OR strpos(lower(p.name), lower($2)) > 0)
   AND ($3::text = '' OR p.category_id::text = $3)
@@ -481,6 +491,7 @@ func (q *Queries) SearchProducts(ctx context.Context, arg SearchProductsParams) 
 			&i.Revision,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Options,
 		); err != nil {
 			return nil, err
 		}
@@ -494,10 +505,10 @@ func (q *Queries) SearchProducts(ctx context.Context, arg SearchProductsParams) 
 
 const updateProduct = `-- name: UpdateProduct :one
 UPDATE products SET
-    status = $3, status_reason = $4, name = $5, description = $6, category_id = $7, image_urls = $8, tax_category = $9,
+    status = $3, status_reason = $4, name = $5, description = $6, category_id = $7, image_urls = $8, tax_category = $9, options = $10,
     revision = revision + 1, updated_at = now()
 WHERE shop_id = $1 AND id = $2
-RETURNING id, shop_id, idempotency_key, status, status_reason, name, description, category_id, image_urls, tax_category, revision, created_at, updated_at
+RETURNING id, shop_id, idempotency_key, status, status_reason, name, description, category_id, image_urls, tax_category, revision, created_at, updated_at, options
 `
 
 type UpdateProductParams struct {
@@ -510,6 +521,7 @@ type UpdateProductParams struct {
 	CategoryID   string
 	ImageUrls    []string
 	TaxCategory  string
+	Options      []byte
 }
 
 func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) (Product, error) {
@@ -523,6 +535,7 @@ func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) (P
 		arg.CategoryID,
 		arg.ImageUrls,
 		arg.TaxCategory,
+		arg.Options,
 	)
 	var i Product
 	err := row.Scan(
@@ -539,6 +552,7 @@ func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) (P
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Options,
 	)
 	return i, err
 }

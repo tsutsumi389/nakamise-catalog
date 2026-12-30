@@ -30,6 +30,7 @@ type Product struct {
 	Revision       int64
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	Options        []byte
 }
 
 type Shop struct {

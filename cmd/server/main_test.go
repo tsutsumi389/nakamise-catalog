@@ -273,3 +273,41 @@ func TestSearchPagesAndCategories(t *testing.T) {
 	_, err = e.member().ListProductsForReview(t.Context(), connect.NewRequest(&catalogv1.ListProductsForReviewRequest{}))
 	wantCode(t, "会員による審査一覧", err, connect.CodePermissionDenied)
 }
+
+func TestOptions(t *testing.T) {
+	e := start(t)
+	c := e.content("名入れの茶碗")
+	c.Options = []*catalogv1.ProductOption{
+		{Name: "のし", Kind: catalogv1.OptionKind_OPTION_KIND_CHOICE, Choices: []*catalogv1.OptionChoice{{Name: "お祝い"}, {Name: "内祝い", ExtraYen: 100}}},
+		{Name: "名入れ", Kind: catalogv1.OptionKind_OPTION_KIND_TEXT, Required: true, MaxLength: 8, ExtraYen: 500, Note: "ひらがなか漢字"},
+	}
+	skus := []*catalogv1.SkuInput{{Code: "N1", Name: "白", PriceYen: 1200}}
+	res, err := e.seller("a").CreateProduct(t.Context(), connect.NewRequest(&catalogv1.CreateProductRequest{ShopId: "a", Content: c, Skus: skus, IdempotencyKey: "n"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := res.Msg.GetProduct()
+	e.publish(p)
+	offers, err := e.as(authn.Principal{Subject: "order", Kind: authn.KindService}).BatchGetSkus(t.Context(), connect.NewRequest(&catalogv1.BatchGetSkusRequest{SkuIds: []string{p.GetSkus()[0].GetId()}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, got := range map[string][]*catalogv1.ProductOption{"商品": p.GetContent().GetOptions(), "注文に使う内容": offers.Msg.GetOffers()[0].GetOptions()} {
+		if !proto.Equal(&catalogv1.ProductContent{Options: got}, &catalogv1.ProductContent{Options: c.GetOptions()}) {
+			t.Errorf("%sの選択肢が違います: %v", what, got)
+		}
+	}
+
+	for what, o := range map[string]*catalogv1.ProductOption{
+		"種類がない":    {Name: "箱"},
+		"選べるものがない": {Name: "箱", Kind: catalogv1.OptionKind_OPTION_KIND_CHOICE},
+		"文字数がない":   {Name: "箱", Kind: catalogv1.OptionKind_OPTION_KIND_TEXT},
+		"料金が負":     {Name: "箱", Kind: catalogv1.OptionKind_OPTION_KIND_TEXT, MaxLength: 1, ExtraYen: -1},
+		"名前が重なる":   {Name: "のし ", Kind: catalogv1.OptionKind_OPTION_KIND_TEXT, MaxLength: 1},
+	} {
+		wrong := proto.CloneOf(c)
+		wrong.Options = append(wrong.Options, o)
+		_, err := e.seller("a").UpdateProduct(t.Context(), connect.NewRequest(&catalogv1.UpdateProductRequest{ShopId: "a", ProductId: p.GetId(), Content: wrong, Skus: skus}))
+		wantCode(t, what, err, connect.CodeInvalidArgument)
+	}
+}
