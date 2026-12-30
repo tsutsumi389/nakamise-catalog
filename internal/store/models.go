@@ -16,6 +16,22 @@ type Category struct {
 	ParentID pgtype.UUID
 }
 
+type Feature struct {
+	ID             string
+	IdempotencyKey string
+	Title          string
+	Lead           string
+	ImageUrl       string
+	Sections       []byte
+	StartsAt       pgtype.Timestamptz
+	EndsAt         pgtype.Timestamptz
+	Priority       int32
+	PublishedAt    pgtype.Timestamptz
+	Revision       int64
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type Product struct {
 	ID             string
 	ShopID         string
