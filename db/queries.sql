@@ -120,3 +120,34 @@ SELECT p.id, p.shop_id, p.name, coalesce(p.image_urls[1], '')::text AS image_url
        (p.status = 'published' AND coalesce(s.status, '') = 'active')::boolean AS visible
 FROM products p LEFT JOIN shops s ON s.shop_id = p.shop_id
 WHERE p.id = ANY(sqlc.arg(product_ids)::uuid[]);
+
+-- name: InsertImageTest :execrows
+INSERT INTO image_tests (id, shop_id, product_id, idempotency_key, image_url_a, image_url_b, started_at, ends_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT DO NOTHING;
+
+-- name: GetImageTestByKey :one
+SELECT * FROM image_tests WHERE shop_id = $1 AND idempotency_key = $2;
+
+-- name: GetImageTest :one
+SELECT * FROM image_tests WHERE shop_id = $1 AND id = $2;
+
+-- name: GetUnfinishedImageTest :one
+SELECT * FROM image_tests WHERE shop_id = $1 AND product_id = $2 AND finished_at IS NULL;
+
+-- name: CountUnfinishedImageTests :one
+SELECT count(*) FROM image_tests WHERE shop_id = $1 AND finished_at IS NULL;
+
+-- name: FinishImageTest :one
+UPDATE image_tests SET finished_at = $3, adopted = $4 WHERE shop_id = $1 AND id = $2 RETURNING *;
+
+-- name: ListImageTests :many
+SELECT sqlc.embed(t), p.name AS product_name FROM image_tests t JOIN products p ON p.id = t.product_id
+WHERE t.shop_id = sqlc.arg(shop_id) AND (sqlc.arg(product_id)::text = '' OR t.product_id::text = sqlc.arg(product_id))
+  AND (NOT sqlc.arg(unfinished_only)::boolean OR t.finished_at IS NULL) AND t.id < sqlc.arg(before)
+ORDER BY t.id DESC LIMIT sqlc.arg(max_rows);
+
+-- name: ListRunningImageTests :many
+SELECT sqlc.embed(t), p.name AS product_name FROM image_tests t JOIN products p ON p.id = t.product_id
+JOIN shops s ON s.shop_id = t.shop_id AND s.status = 'active'
+WHERE t.finished_at IS NULL AND t.ends_at > now() ORDER BY t.id;

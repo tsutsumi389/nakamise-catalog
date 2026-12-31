@@ -92,17 +92,24 @@ func (h *Handler) update(ctx context.Context, shopID, productID, action string, 
 				return err
 			}
 		}
-		p, err = q.UpdateProduct(ctx, store.UpdateProductParams{
-			ShopID: shopID, ID: productID, Status: p.Status, StatusReason: p.StatusReason, Name: p.Name, Description: p.Description,
-			CategoryID: p.CategoryID, ImageUrls: p.ImageUrls, TaxCategory: p.TaxCategory, Options: p.Options,
-		})
+		p, err = q.UpdateProduct(ctx, updateParams(p))
 		if err != nil {
+			return err
+		}
+		if err := h.endImageTest(ctx, tx, p); err != nil {
 			return err
 		}
 		res, err = h.record(ctx, tx, p, action, before)
 		return err
 	})
 	return res, constraintError(err)
+}
+
+func updateParams(p store.Product) store.UpdateProductParams {
+	return store.UpdateProductParams{
+		ShopID: p.ShopID, ID: p.ID, Status: p.Status, StatusReason: p.StatusReason, Name: p.Name, Description: p.Description,
+		CategoryID: p.CategoryID, ImageUrls: p.ImageUrls, TaxCategory: p.TaxCategory, Options: p.Options,
+	}
 }
 
 // saveSkus は、IDのあるSKUを更新し、ないSKUを新しく作る。

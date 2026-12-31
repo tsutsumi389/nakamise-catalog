@@ -32,6 +32,19 @@ type Feature struct {
 	UpdatedAt      time.Time
 }
 
+type ImageTest struct {
+	ID             string
+	ShopID         string
+	ProductID      string
+	IdempotencyKey string
+	ImageUrlA      string
+	ImageUrlB      string
+	StartedAt      time.Time
+	EndsAt         time.Time
+	FinishedAt     pgtype.Timestamptz
+	Adopted        pgtype.Text
+}
+
 type Product struct {
 	ID             string
 	ShopID         string
