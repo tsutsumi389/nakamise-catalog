@@ -7,9 +7,21 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const countUnfinishedImageTests = `-- name: CountUnfinishedImageTests :one
+SELECT count(*) FROM image_tests WHERE shop_id = $1 AND finished_at IS NULL
+`
+
+func (q *Queries) CountUnfinishedImageTests(ctx context.Context, shopID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countUnfinishedImageTests, shopID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
 
 const deactivateSkus = `-- name: DeactivateSkus :exec
 UPDATE skus SET active = false WHERE shop_id = $1 AND product_id = $2
@@ -32,6 +44,40 @@ DELETE FROM features WHERE id = $1
 func (q *Queries) DeleteFeature(ctx context.Context, id string) error {
 	_, err := q.db.Exec(ctx, deleteFeature, id)
 	return err
+}
+
+const finishImageTest = `-- name: FinishImageTest :one
+UPDATE image_tests SET finished_at = $3, adopted = $4 WHERE shop_id = $1 AND id = $2 RETURNING id, shop_id, product_id, idempotency_key, image_url_a, image_url_b, started_at, ends_at, finished_at, adopted
+`
+
+type FinishImageTestParams struct {
+	ShopID     string
+	ID         string
+	FinishedAt pgtype.Timestamptz
+	Adopted    pgtype.Text
+}
+
+func (q *Queries) FinishImageTest(ctx context.Context, arg FinishImageTestParams) (ImageTest, error) {
+	row := q.db.QueryRow(ctx, finishImageTest,
+		arg.ShopID,
+		arg.ID,
+		arg.FinishedAt,
+		arg.Adopted,
+	)
+	var i ImageTest
+	err := row.Scan(
+		&i.ID,
+		&i.ShopID,
+		&i.ProductID,
+		&i.IdempotencyKey,
+		&i.ImageUrlA,
+		&i.ImageUrlB,
+		&i.StartedAt,
+		&i.EndsAt,
+		&i.FinishedAt,
+		&i.Adopted,
+	)
+	return i, err
 }
 
 const getFeature = `-- name: GetFeature :one
@@ -80,6 +126,60 @@ func (q *Queries) GetFeatureByKey(ctx context.Context, idempotencyKey string) (F
 		&i.Revision,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getImageTest = `-- name: GetImageTest :one
+SELECT id, shop_id, product_id, idempotency_key, image_url_a, image_url_b, started_at, ends_at, finished_at, adopted FROM image_tests WHERE shop_id = $1 AND id = $2
+`
+
+type GetImageTestParams struct {
+	ShopID string
+	ID     string
+}
+
+func (q *Queries) GetImageTest(ctx context.Context, arg GetImageTestParams) (ImageTest, error) {
+	row := q.db.QueryRow(ctx, getImageTest, arg.ShopID, arg.ID)
+	var i ImageTest
+	err := row.Scan(
+		&i.ID,
+		&i.ShopID,
+		&i.ProductID,
+		&i.IdempotencyKey,
+		&i.ImageUrlA,
+		&i.ImageUrlB,
+		&i.StartedAt,
+		&i.EndsAt,
+		&i.FinishedAt,
+		&i.Adopted,
+	)
+	return i, err
+}
+
+const getImageTestByKey = `-- name: GetImageTestByKey :one
+SELECT id, shop_id, product_id, idempotency_key, image_url_a, image_url_b, started_at, ends_at, finished_at, adopted FROM image_tests WHERE shop_id = $1 AND idempotency_key = $2
+`
+
+type GetImageTestByKeyParams struct {
+	ShopID         string
+	IdempotencyKey string
+}
+
+func (q *Queries) GetImageTestByKey(ctx context.Context, arg GetImageTestByKeyParams) (ImageTest, error) {
+	row := q.db.QueryRow(ctx, getImageTestByKey, arg.ShopID, arg.IdempotencyKey)
+	var i ImageTest
+	err := row.Scan(
+		&i.ID,
+		&i.ShopID,
+		&i.ProductID,
+		&i.IdempotencyKey,
+		&i.ImageUrlA,
+		&i.ImageUrlB,
+		&i.StartedAt,
+		&i.EndsAt,
+		&i.FinishedAt,
+		&i.Adopted,
 	)
 	return i, err
 }
@@ -184,6 +284,33 @@ func (q *Queries) GetShopStatus(ctx context.Context, shopID string) (string, err
 	return status, err
 }
 
+const getUnfinishedImageTest = `-- name: GetUnfinishedImageTest :one
+SELECT id, shop_id, product_id, idempotency_key, image_url_a, image_url_b, started_at, ends_at, finished_at, adopted FROM image_tests WHERE shop_id = $1 AND product_id = $2 AND finished_at IS NULL
+`
+
+type GetUnfinishedImageTestParams struct {
+	ShopID    string
+	ProductID string
+}
+
+func (q *Queries) GetUnfinishedImageTest(ctx context.Context, arg GetUnfinishedImageTestParams) (ImageTest, error) {
+	row := q.db.QueryRow(ctx, getUnfinishedImageTest, arg.ShopID, arg.ProductID)
+	var i ImageTest
+	err := row.Scan(
+		&i.ID,
+		&i.ShopID,
+		&i.ProductID,
+		&i.IdempotencyKey,
+		&i.ImageUrlA,
+		&i.ImageUrlB,
+		&i.StartedAt,
+		&i.EndsAt,
+		&i.FinishedAt,
+		&i.Adopted,
+	)
+	return i, err
+}
+
 const insertCategory = `-- name: InsertCategory :exec
 INSERT INTO categories (id, name, parent_id)
 VALUES ($1, $2, nullif($3::text, '')::uuid)
@@ -229,6 +356,40 @@ func (q *Queries) InsertFeature(ctx context.Context, arg InsertFeatureParams) (i
 		arg.StartsAt,
 		arg.EndsAt,
 		arg.Priority,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertImageTest = `-- name: InsertImageTest :execrows
+INSERT INTO image_tests (id, shop_id, product_id, idempotency_key, image_url_a, image_url_b, started_at, ends_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT DO NOTHING
+`
+
+type InsertImageTestParams struct {
+	ID             string
+	ShopID         string
+	ProductID      string
+	IdempotencyKey string
+	ImageUrlA      string
+	ImageUrlB      string
+	StartedAt      time.Time
+	EndsAt         time.Time
+}
+
+func (q *Queries) InsertImageTest(ctx context.Context, arg InsertImageTestParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertImageTest,
+		arg.ID,
+		arg.ShopID,
+		arg.ProductID,
+		arg.IdempotencyKey,
+		arg.ImageUrlA,
+		arg.ImageUrlB,
+		arg.StartedAt,
+		arg.EndsAt,
 	)
 	if err != nil {
 		return 0, err
@@ -421,6 +582,64 @@ func (q *Queries) ListFeatures(ctx context.Context, arg ListFeaturesParams) ([]F
 	return items, nil
 }
 
+const listImageTests = `-- name: ListImageTests :many
+SELECT t.id, t.shop_id, t.product_id, t.idempotency_key, t.image_url_a, t.image_url_b, t.started_at, t.ends_at, t.finished_at, t.adopted, p.name AS product_name FROM image_tests t JOIN products p ON p.id = t.product_id
+WHERE t.shop_id = $1 AND ($2::text = '' OR t.product_id::text = $2)
+  AND (NOT $3::boolean OR t.finished_at IS NULL) AND t.id < $4
+ORDER BY t.id DESC LIMIT $5
+`
+
+type ListImageTestsParams struct {
+	ShopID         string
+	ProductID      string
+	UnfinishedOnly bool
+	Before         string
+	MaxRows        int32
+}
+
+type ListImageTestsRow struct {
+	ImageTest   ImageTest
+	ProductName string
+}
+
+func (q *Queries) ListImageTests(ctx context.Context, arg ListImageTestsParams) ([]ListImageTestsRow, error) {
+	rows, err := q.db.Query(ctx, listImageTests,
+		arg.ShopID,
+		arg.ProductID,
+		arg.UnfinishedOnly,
+		arg.Before,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListImageTestsRow
+	for rows.Next() {
+		var i ListImageTestsRow
+		if err := rows.Scan(
+			&i.ImageTest.ID,
+			&i.ImageTest.ShopID,
+			&i.ImageTest.ProductID,
+			&i.ImageTest.IdempotencyKey,
+			&i.ImageTest.ImageUrlA,
+			&i.ImageTest.ImageUrlB,
+			&i.ImageTest.StartedAt,
+			&i.ImageTest.EndsAt,
+			&i.ImageTest.FinishedAt,
+			&i.ImageTest.Adopted,
+			&i.ProductName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOffers = `-- name: ListOffers :many
 SELECT k.id AS sku_id, k.product_id, k.shop_id, p.name AS product_name, k.name AS sku_name, k.price_yen, p.tax_category, p.options,
        coalesce(p.image_urls[1], '')::text AS image_url,
@@ -599,6 +818,49 @@ func (q *Queries) ListRunningFeatures(ctx context.Context, maxRows int32) ([]Fea
 			&i.Revision,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunningImageTests = `-- name: ListRunningImageTests :many
+SELECT t.id, t.shop_id, t.product_id, t.idempotency_key, t.image_url_a, t.image_url_b, t.started_at, t.ends_at, t.finished_at, t.adopted, p.name AS product_name FROM image_tests t JOIN products p ON p.id = t.product_id
+JOIN shops s ON s.shop_id = t.shop_id AND s.status = 'active'
+WHERE t.finished_at IS NULL AND t.ends_at > now() ORDER BY t.id
+`
+
+type ListRunningImageTestsRow struct {
+	ImageTest   ImageTest
+	ProductName string
+}
+
+func (q *Queries) ListRunningImageTests(ctx context.Context) ([]ListRunningImageTestsRow, error) {
+	rows, err := q.db.Query(ctx, listRunningImageTests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRunningImageTestsRow
+	for rows.Next() {
+		var i ListRunningImageTestsRow
+		if err := rows.Scan(
+			&i.ImageTest.ID,
+			&i.ImageTest.ShopID,
+			&i.ImageTest.ProductID,
+			&i.ImageTest.IdempotencyKey,
+			&i.ImageTest.ImageUrlA,
+			&i.ImageTest.ImageUrlB,
+			&i.ImageTest.StartedAt,
+			&i.ImageTest.EndsAt,
+			&i.ImageTest.FinishedAt,
+			&i.ImageTest.Adopted,
+			&i.ProductName,
 		); err != nil {
 			return nil, err
 		}

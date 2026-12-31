@@ -26,6 +26,9 @@ func setup(a *app.App) error {
 	a.Server.Handle(func(opts ...connect.HandlerOption) (string, http.Handler) {
 		return catalogv1connect.NewFeatureServiceHandler(&catalog.FeatureHandler{DB: a.DB}, opts...)
 	})
+	a.Server.Handle(func(opts ...connect.HandlerOption) (string, http.Handler) {
+		return catalogv1connect.NewImageTestServiceHandler(&catalog.ImageTestHandler{Handler: h}, opts...)
+	})
 	sub := event.NewSubscriber(a.Name, a.DB, a.JS, a.Log)
 	catalog.Subscribe(sub)
 	a.Go(sub.Run)
